@@ -3,75 +3,119 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#10131c">
-    <title>SyncPlay - Listen Together</title>
-    <link rel="stylesheet" href="/css/style.css">
+    <meta name="theme-color" content="#FFFAFC">
+    <title>SyncPlay — Watch Together</title>
+    <link rel="stylesheet" href="/css/style.css?v=5">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
     <script src="/socket.io/socket.io.js"></script>
     <script src="/js/mediaDetectionService.js" defer></script>
+    <script src="/js/instagramEmbedUtils.js" defer></script>
+    <script src="/js/roomReconnectManager.js" defer></script>
     <script src="/js/app.js" defer></script>
   </head>
   <body>
     <main class="page-shell">
-      <section class="welcome-card" aria-labelledby="page-title">
-        <div class="brand-mark" aria-hidden="true">S</div>
-        <p class="eyebrow">A little closer, in every song</p>
-        <h1 id="page-title">SyncPlay</h1>
-        <p class="description">Listen to YouTube together with your friends, wherever they are.</p>
-
-        <div class="room-actions" aria-label="Room controls">
-          <button class="button button-primary" id="create-room" type="button" disabled>Create Room</button>
-          <div class="join-controls">
-            <label class="sr-only" for="room-id">Room ID</label>
-            <input id="room-id" type="text" placeholder="Enter an 8-character room ID" autocomplete="off" maxlength="8" spellcheck="false">
-            <button class="button button-secondary" id="join-room" type="button" disabled>Join Room</button>
-          </div>
-          <div class="room-toolbar">
-            <button class="button button-secondary" id="copy-room" type="button" disabled>Copy Room ID</button>
-            <button class="button button-secondary" id="leave-room" type="button" disabled>Leave Room</button>
+      <header class="site-header">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true">S</div>
+          <div>
+            <h1 id="page-title">SyncPlay</h1>
+            <p class="description">Together, in sync.</p>
           </div>
         </div>
 
-        <section class="player-panel" aria-labelledby="player-heading">
-          <h2 id="player-heading">Room player</h2>
-          <p id="selected-video-title" class="selected-video-title">No video selected</p>
-          <form id="media-url-form" class="media-url-form">
-            <label class="sr-only" for="media-url">Paste a video or audio URL...</label>
-            <input id="media-url" type="url" placeholder="Paste a video or audio URL..." autocomplete="url">
-            <button class="button button-primary" id="media-url-play" type="submit">Play</button>
-          </form>
-          <p id="media-url-status" class="search-status" role="status" aria-live="polite"></p>
-          <p id="media-source" class="media-source" aria-live="polite"></p>
+        <section class="status-panel" aria-label="Connection status">
+          <h2 class="sr-only">Connection status</h2>
+          <p class="status-row"><span class="status-dot" aria-hidden="true"></span><strong>Backend</strong><span id="health-status" role="status">Checking…</span></p>
+          <p class="status-row"><span class="status-dot status-dot-muted" aria-hidden="true"></span><strong>Live connection</strong><span id="socket-status" role="status">Connecting…</span></p>
+        </section>
+      </header>
+
+      <section class="room-card" aria-labelledby="room-heading">
+        <div class="room-card-heading">
+          <h2 id="room-heading">Room</h2>
+          <div class="room-summary" aria-label="Current room details">
+            <span><strong>Room ID</strong><span id="current-room">Not in a room</span></span>
+            <span><strong>Members</strong><span id="member-count">—</span></span>
+          </div>
+        </div>
+
+        <div class="room-actions" aria-label="Room controls">
+          <button class="button button-primary room-action-button" id="create-room" type="button" disabled>
+            <i class="button-icon button-icon-large fa-solid fa-circle-plus" aria-hidden="true"></i>
+            <span>Create Room</span>
+          </button>
+          <div class="join-controls">
+            <label class="sr-only" for="room-id">Room ID</label>
+            <input id="room-id" type="text" placeholder="Room ID" autocomplete="off" maxlength="8" spellcheck="false">
+            <button class="button button-secondary room-action-button" id="join-room" type="button" disabled>
+              <i class="button-icon button-icon-large fa-solid fa-right-to-bracket" aria-hidden="true"></i>
+              <span>Join Room</span>
+            </button>
+          </div>
+          <div class="room-toolbar">
+            <button class="button button-secondary icon-action" id="copy-room" type="button" disabled>
+              <i class="button-icon fa-regular fa-copy" aria-hidden="true"></i>
+              <span>Copy ID</span>
+            </button>
+            <button class="button button-quiet icon-action" id="leave-room" type="button" disabled>
+              <i class="button-icon fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+              <span>Leave</span>
+            </button>
+          </div>
+        </div>
+        <p id="room-message" class="room-message" role="status" aria-live="polite"></p>
+      </section>
+
+      <div class="workspace-grid">
+        <section class="player-panel workspace-panel" aria-labelledby="player-heading">
+          <div class="panel-heading">
+            <h2 id="player-heading">Now playing</h2>
+            <p id="media-source" class="media-source" aria-live="polite"></p>
+          </div>
+          <p id="selected-video-title" class="selected-video-title">No media selected</p>
           <div class="youtube-player-frame">
             <div id="youtube-player" aria-label="YouTube video player"></div>
             <div id="universal-player" class="universal-player" aria-label="Universal media player"></div>
           </div>
-          <p id="player-status" class="player-status" role="status" aria-live="polite">Join a room and select a video to begin.</p>
-          <p id="playback-state" class="playback-state" role="status" aria-live="polite">Playback: No video selected</p>
-          <p id="sync-status" class="sync-status" role="status" aria-live="polite">Sync: Waiting for a room video.</p>
+          <p id="player-status" class="player-status" role="status" aria-live="polite">Join a room to play.</p>
+          <div class="playback-info">
+            <p id="playback-state" class="playback-state" role="status" aria-live="polite">Playback: No video selected</p>
+            <p id="sync-status" class="sync-status" role="status" aria-live="polite">Sync: Waiting for a room video.</p>
+          </div>
         </section>
 
-        <section class="search-panel" aria-labelledby="search-heading">
-          <h2 id="search-heading">Find a video</h2>
-          <form id="youtube-search-form" class="search-form">
-            <label class="sr-only" for="youtube-query">Search YouTube videos</label>
-            <input id="youtube-query" type="search" maxlength="100" placeholder="Search YouTube videos" autocomplete="off">
-            <button class="button button-primary" id="youtube-search-button" type="submit">Search</button>
-          </form>
-          <p id="youtube-search-status" class="search-status" role="status" aria-live="polite"></p>
-          <div id="youtube-search-results" class="search-results" aria-live="polite"></div>
-          <p id="selected-video-status" class="selected-video-status" role="status" aria-live="polite"></p>
-        </section>
+        <aside class="media-tools" aria-label="Choose media">
+          <section class="media-choice workspace-panel" aria-labelledby="url-heading">
+            <h2 id="url-heading">Paste URL</h2>
+            <form id="media-url-form" class="media-url-form">
+              <label class="sr-only" for="media-url">Paste a video or audio URL</label>
+              <input id="media-url" type="url" placeholder="Paste URL" autocomplete="url">
+              <button class="button button-primary icon-action" id="media-url-play" type="submit">
+                <i class="button-icon fa-solid fa-play" aria-hidden="true"></i>
+                <span>Play</span>
+              </button>
+            </form>
+            <p id="media-url-status" class="search-status" role="status" aria-live="polite"></p>
+          </section>
 
-        <section class="status-panel" aria-label="Connection status">
-          <h2>Service status</h2>
-          <p class="status-row"><span class="status-dot" aria-hidden="true"></span><strong>Backend</strong><span id="health-status" role="status">Checking…</span></p>
-          <p class="status-row"><span class="status-dot status-dot-muted" aria-hidden="true"></span><strong>Live connection</strong><span id="socket-status" role="status">Connecting…</span></p>
-          <h2 class="room-heading">Your room</h2>
-          <p class="status-row"><span class="status-dot status-dot-muted" aria-hidden="true"></span><strong>Room ID</strong><span id="current-room">Not in a room</span></p>
-          <p class="status-row"><span class="status-dot status-dot-muted" aria-hidden="true"></span><strong>Members</strong><span id="member-count">—</span></p>
-          <p id="room-message" class="room-message" role="status" aria-live="polite">Create a room or enter an ID to join one.</p>
-        </section>
-      </section>
+          <section class="search-panel workspace-panel" aria-labelledby="search-heading">
+            <h2 id="search-heading">Search YouTube</h2>
+            <form id="youtube-search-form" class="search-form">
+              <label class="sr-only" for="youtube-query">Search YouTube videos</label>
+              <input id="youtube-query" type="search" maxlength="100" placeholder="Search videos" autocomplete="off">
+              <button class="button button-primary icon-action" id="youtube-search-button" type="submit">
+                <i class="button-icon fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <span>Search</span>
+              </button>
+            </form>
+            <p id="youtube-search-status" class="search-status" role="status" aria-live="polite"></p>
+            <div id="youtube-search-results" class="search-results" aria-live="polite"></div>
+            <p id="selected-video-status" class="selected-video-status" role="status" aria-live="polite"></p>
+          </section>
+        </aside>
+      </div>
+
       <footer>Good music is better together.</footer>
     </main>
   </body>

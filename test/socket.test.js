@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const initializeSocket = require("../src/sockets/socket");
+const { createRoomReconnectManager } = require("../public/js/roomReconnectManager");
 
 function createSocketHarness() {
   const clients = [];
@@ -236,4 +237,169 @@ test("generic media state is restored to a reconnected room member", async () =>
   assert.equal(response.playbackState.media.type, "direct-audio");
   assert.equal(response.playbackState.status, "playing");
   assert.equal(response.playbackState.position, 31.5);
+});
+
+test("unexpected disconnect automatically rejoins the same room and restores its current snapshot", async () => {
+  const { connect } = createSocketHarness();
+  const owner = connect("restore-owner");
+  const participant = connect("restore-participant");
+  const roomId = await createRoom(owner);
+  assert.equal((await participant.request("room:join", roomId)).success, true);
+
+  const selected = await owner.request("room:select-media", { url: "https://cdn.example/showcase.mp4" });
+  assert.equal(selected.success, true);
+  assert.equal((await owner.request("room:media-playback-update", {
+    type: "direct-video", status: "playing", position: 37.25
+  })).success, true);
+
+  const reconnectManager = createRoomReconnectManager();
+  reconnectManager.remember(roomId);
+  assert.equal(reconnectManager.unexpectedDisconnect(), roomId);
+  await participant.disconnect();
+
+  const reconnected = connect("restore-participant-new-socket");
+  let joinAttempts = 0;
+  const restored = await reconnectManager.restore(async (requestedRoomId) => {
+    joinAttempts += 1;
+    return reconnected.request("room:join", requestedRoomId);
+  });
+
+  assert.equal(restored.success, true);
+  assert.equal(restored.roomId, roomId);
+  assert.equal(joinAttempts, 1);
+  assert.equal(restored.memberCount, 2);
+  assert.deepEqual(
+    [restored.playbackState.media.type, restored.playbackState.media.url,
+      restored.playbackState.status, restored.playbackState.position],
+    ["direct-video", "https://cdn.example/showcase.mp4", "playing", 37.25]
+  );
+  assert.equal(reconnectManager.getRoomId(), roomId);
+  assert.equal(await reconnectManager.restore(async () => { throw new Error("must not rejoin twice"); }), null);
+});
+
+test("reconnect after room deletion clears the remembered room", async () => {
+  const { connect } = createSocketHarness();
+  const original = connect("deleted-room-owner");
+  const roomId = await createRoom(original);
+  const reconnectManager = createRoomReconnectManager();
+  reconnectManager.remember(roomId);
+  reconnectManager.unexpectedDisconnect();
+  await original.disconnect();
+
+  const reconnected = connect("deleted-room-owner-new-socket");
+  let joinAttempts = 0;
+  const restored = await reconnectManager.restore(async (requestedRoomId) => {
+    joinAttempts += 1;
+    const response = await reconnected.request("room:join", requestedRoomId);
+    return response.success ? response : { ...response, roomMissing: /does not exist/i.test(response.message) };
+  });
+
+  assert.equal(joinAttempts, 1);
+  assert.equal(restored.success, false);
+  assert.equal(restored.roomMissing, true);
+  assert.equal(reconnectManager.getRoomId(), null);
+  assert.equal(await reconnectManager.restore(async () => { throw new Error("must not retry deleted room"); }), null);
+});
+
+test("deliberate leave forgets the room and does not trigger automatic rejoin", async () => {
+  const { connect } = createSocketHarness();
+  const participant = connect("manual-leave");
+  const owner = connect("manual-leave-owner");
+  const roomId = await createRoom(owner);
+  let memberCount = 0;
+  owner.listen("room:members", (update) => { memberCount = update.memberCount; });
+  assert.equal((await participant.request("room:join", roomId)).success, true);
+
+  const reconnectManager = createRoomReconnectManager();
+  reconnectManager.remember(roomId);
+  reconnectManager.forget();
+  assert.equal((await participant.request("room:leave")).success, true);
+
+  const reconnected = connect("manual-leave-new-socket");
+  let joinAttempts = 0;
+  assert.equal(await reconnectManager.restore(async () => { joinAttempts += 1; return reconnected.request("room:join", roomId); }), null);
+  assert.equal(joinAttempts, 0);
+  assert.equal(memberCount, 1, "the deliberate leave removed the participant from the room");
+});
+
+test("overlapping reconnect attempts share one join and do not duplicate membership", async () => {
+  const { connect } = createSocketHarness();
+  const owner = connect("dedupe-owner");
+  const participant = connect("dedupe-participant");
+  const roomId = await createRoom(owner);
+  await participant.request("room:join", roomId);
+
+  const reconnectManager = createRoomReconnectManager();
+  reconnectManager.remember(roomId);
+  reconnectManager.unexpectedDisconnect();
+  await participant.disconnect();
+  const reconnected = connect("dedupe-participant-new-socket");
+  let joinAttempts = 0;
+  const restore = () => reconnectManager.restore(async (requestedRoomId) => {
+    joinAttempts += 1;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return reconnected.request("room:join", requestedRoomId);
+  });
+
+  const [first, second] = await Promise.all([restore(), restore()]);
+  assert.equal(joinAttempts, 1);
+  assert.equal(first.success, true);
+  assert.strictEqual(first, second);
+  assert.equal(first.memberCount, 2);
+});
+
+test("a second connection drop leaves restoration pending for the next connect", async () => {
+  const reconnectManager = createRoomReconnectManager();
+  reconnectManager.remember("A1B2C3D4");
+  reconnectManager.unexpectedDisconnect();
+
+  const firstAttempt = await reconnectManager.restore(async () => ({ success: false, retry: true }));
+  assert.equal(firstAttempt.retry, true);
+  assert.equal(reconnectManager.getRoomId(), "A1B2C3D4");
+
+  assert.equal(reconnectManager.unexpectedDisconnect(), "A1B2C3D4");
+  let attempts = 0;
+  const secondAttempt = await reconnectManager.restore(async (roomId) => {
+    attempts += 1;
+    return { success: true, roomId };
+  });
+  assert.equal(attempts, 1);
+  assert.equal(secondAttempt.success, true);
+  assert.equal(reconnectManager.getRoomId(), "A1B2C3D4");
+});
+
+test("Instagram Reel selection is room scoped and restored to late and reconnecting members", async () => {
+  const { connect } = createSocketHarness();
+  const owner = connect("instagram-owner");
+  const peer = connect("instagram-peer");
+  const other = connect("instagram-other");
+  const roomId = await createRoom(owner);
+  await peer.request("room:join", roomId);
+  await createRoom(other);
+
+  let peerSelection;
+  let otherSelectionCount = 0;
+  peer.listen("room:media-selected", (update) => { peerSelection = update; });
+  other.listen("room:media-selected", () => otherSelectionCount++);
+  const selected = await owner.request("room:select-media", {
+    url: "https://www.instagram.com/reel/C7aB8cD9eF0/?igsh=abc123"
+  });
+
+  assert.equal(selected.success, true);
+  assert.equal(selected.media.type, "instagram-reel");
+  assert.equal(selected.media.url, "https://www.instagram.com/reel/C7aB8cD9eF0/");
+  assert.equal(peerSelection.media.reelId, "C7aB8cD9eF0");
+  assert.equal(otherSelectionCount, 0);
+
+  const late = connect("instagram-late");
+  const lateJoin = await late.request("room:join", roomId);
+  assert.equal(lateJoin.playbackState.media.type, "instagram-reel");
+  assert.equal(lateJoin.playbackState.media.url, selected.media.url);
+
+  await peer.disconnect();
+  const reconnected = connect("instagram-reconnected");
+  const reconnectJoin = await reconnected.request("room:join", roomId);
+  assert.equal(reconnectJoin.playbackState.media.type, "instagram-reel");
+  assert.equal(reconnectJoin.playbackState.media.reelId, "C7aB8cD9eF0");
+  assert.equal(otherSelectionCount, 0);
 });

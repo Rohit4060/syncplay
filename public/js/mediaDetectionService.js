@@ -19,6 +19,20 @@ function detectMedia(input) {
     return { success: true, media: { type: "youtube", provider: "YouTube", videoId, url: `https://www.youtube.com/watch?v=${videoId}` } };
   }
 
+  if (host === "instagram.com" || host === "www.instagram.com") {
+    const reelId = url.pathname.match(/^\/reel\/([A-Za-z0-9_-]{5,64})\/?$/i)?.[1];
+    if (!reelId) return { success: false, message: "Enter a valid Instagram Reel URL." };
+    return {
+      success: true,
+      media: {
+        type: "instagram-reel",
+        provider: "Instagram Reel",
+        reelId,
+        url: `https://www.instagram.com/reel/${reelId}/`
+      }
+    };
+  }
+
   const parts = url.pathname.toLowerCase().split("/").pop().split(".");
   const extension = parts.length > 1 ? parts.pop() : "";
   if (VIDEO_EXTENSIONS.has(extension)) {
@@ -39,7 +53,7 @@ function detectMedia(input) {
     if (!id || !/^[A-Za-z0-9]+$/.test(id)) return { success: false, message: "That Dailymotion URL does not contain a valid video." };
     return { success: true, media: { type: "dailymotion", provider: "Dailymotion", url: `https://www.dailymotion.com/embed/video/${id}` } };
   }
-  return { success: false, message: "Unsupported media URL. Use YouTube, a direct media file, Vimeo, or Dailymotion." };
+  return { success: false, message: "Unsupported media URL. Use YouTube, an Instagram Reel, a direct media file, Vimeo, or Dailymotion." };
 }
 
 if (typeof module !== "undefined" && module.exports) module.exports = { detectMedia };

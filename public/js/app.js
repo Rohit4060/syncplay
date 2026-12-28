@@ -24,6 +24,7 @@ const mediaUrlPlayButton = document.getElementById("media-url-play");
 const mediaUrlStatus = document.getElementById("media-url-status");
 const mediaSourceLabel = document.getElementById("media-source");
 const universalPlayerHost = document.getElementById("universal-player");
+const roomReconnectManager = window.SyncPlayRoomReconnect.createRoomReconnectManager();
 
 let activeRoomId = null;
 let isWorking = false;
@@ -44,6 +45,9 @@ let mediaRevision = 0;
 let applyingRemoteMedia = false;
 let remoteMediaCommandUntil = 0;
 let lastMediaHeartbeatAt = 0;
+let instagramEmbedScriptPromise = null;
+let instagramEmbedObserver = null;
+let manualLeaveInProgress = false;
 
 function setStatus(statusElement, text, state) {
   statusElement.textContent = text;
@@ -408,11 +412,100 @@ function formatMediaTime(seconds) {
 }
 
 function clearUniversalPlayer() {
+  disconnectInstagramEmbedObserver();
   if (mediaAdapter) mediaAdapter.destroy();
   mediaAdapter = null;
   activeMedia = null;
   universalPlayerHost.replaceChildren();
-  universalPlayerHost.classList.remove("universal-player-audio", "universal-player-embed");
+  universalPlayerHost.classList.remove("universal-player-audio", "universal-player-embed", "universal-player-instagram");
+}
+
+function disconnectInstagramEmbedObserver() {
+  if (!instagramEmbedObserver) return;
+  instagramEmbedObserver.disconnect();
+  instagramEmbedObserver = null;
+}
+
+function loadInstagramEmbedScript() {
+  if (window.instgrm?.Embeds?.process) return Promise.resolve();
+  if (instagramEmbedScriptPromise) return instagramEmbedScriptPromise;
+
+  instagramEmbedScriptPromise = new Promise((resolve, reject) => {
+    let script = document.getElementById("instagram-embed-script");
+    const timeout = window.setTimeout(() => reject(new Error("Instagram embed script timed out.")), 12000);
+    const finish = (error) => {
+      window.clearTimeout(timeout);
+      if (error) reject(error);
+      else if (window.instgrm?.Embeds?.process) resolve();
+      else reject(new Error("Instagram embed script did not initialize."));
+    };
+
+    if (!script) {
+      script = document.createElement("script");
+      script.id = "instagram-embed-script";
+      script.src = "https://www.instagram.com/embed.js";
+      script.async = true;
+      script.addEventListener("load", () => finish(), { once: true });
+      script.addEventListener("error", () => finish(new Error("Instagram embed script failed to load.")), { once: true });
+      document.head.append(script);
+    } else {
+      script.addEventListener("load", () => finish(), { once: true });
+      script.addEventListener("error", () => finish(new Error("Instagram embed script failed to load.")), { once: true });
+    }
+  });
+
+  return instagramEmbedScriptPromise;
+}
+
+function renderInstagramReel(media) {
+  disconnectInstagramEmbedObserver();
+  universalPlayerHost.classList.add("universal-player-embed", "universal-player-instagram");
+  const blockquote = document.createElement("blockquote");
+  blockquote.className = "instagram-media";
+  blockquote.dataset.instgrmPermalink = media.url;
+  blockquote.dataset.instgrmVersion = "14";
+  blockquote.style.width = "100%";
+  blockquote.style.maxWidth = "540px";
+  blockquote.style.margin = "0 auto";
+  const link = document.createElement("a");
+  link.href = media.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = "View this Reel on Instagram";
+  blockquote.append(link);
+  universalPlayerHost.append(blockquote);
+  setPlayerStatus("Loading the official Instagram Reel embed…", "loading");
+  syncStatusLabel.textContent = "Sync: Reel selection is shared. Instagram playback controls are not synchronized.";
+
+  loadInstagramEmbedScript().then(() => {
+    if (activeMedia?.type !== "instagram-reel" || activeMedia.url !== media.url) return;
+
+    const applyIframeHeight = () => {
+      if (activeMedia?.type !== "instagram-reel" || activeMedia.url !== media.url) {
+        disconnectInstagramEmbedObserver();
+        return;
+      }
+
+      const instagramFrame = universalPlayerHost.querySelector("iframe");
+      if (!window.SyncPlayInstagramEmbed.applyDeclaredHeight(instagramFrame)) return;
+      disconnectInstagramEmbedObserver();
+    };
+
+    instagramEmbedObserver = new MutationObserver(applyIframeHeight);
+    instagramEmbedObserver.observe(universalPlayerHost, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["height"]
+    });
+    window.instgrm.Embeds.process();
+    applyIframeHeight();
+    setPlayerStatus("Instagram embed requested. If the Reel does not appear, it may be private, removed, or unavailable for embedding. You can open it on Instagram.", "info");
+  }).catch((error) => {
+    if (activeMedia?.type !== "instagram-reel" || activeMedia.url !== media.url) return;
+    setPlayerStatus("Instagram could not load this Reel embed. The Reel may be private, removed, or embedding may not be permitted. You can open it on Instagram.", "error");
+    console.warn("Instagram Reel embed could not be loaded:", error);
+  });
 }
 
 function renderSharedMedia(selection) {
@@ -429,8 +522,9 @@ function renderSharedMedia(selection) {
   mediaRevision = selection.playbackState?.revision || 0;
   selectedVideoTitle.textContent = selection.title || media.provider || "Shared media";
   mediaSourceLabel.textContent = `Source · ${media.provider || media.type}`;
+  disconnectInstagramEmbedObserver();
   universalPlayerHost.replaceChildren();
-  universalPlayerHost.classList.remove("universal-player-audio", "universal-player-embed");
+  universalPlayerHost.classList.remove("universal-player-audio", "universal-player-embed", "universal-player-instagram");
   if (media.type === "direct-video" || media.type === "direct-audio") {
     if (media.type === "direct-audio") universalPlayerHost.classList.add("universal-player-audio");
     mediaAdapter = createNativeAdapter(media.type, media);
@@ -446,14 +540,18 @@ function renderSharedMedia(selection) {
     frame.sandbox = "allow-scripts allow-same-origin allow-presentation allow-forms";
     universalPlayerHost.append(frame);
     setPlayerStatus(`${media.provider} embed loaded. Playback controls cannot be synchronized by SyncPlay.`, "info");
+  } else if (media.type === "instagram-reel") {
+    renderInstagramReel(media);
   } else {
     setPlayerStatus("Unsupported media source.", "error");
     return false;
   }
   setPlaybackState(selection.playbackState?.status || "paused");
-  syncStatusLabel.textContent = media.type === "direct-video" || media.type === "direct-audio"
-    ? "Sync: Connected to room playback."
-    : "Sync: Media selection is shared. This provider does not expose supported synchronized controls.";
+  if (media.type !== "instagram-reel") {
+    syncStatusLabel.textContent = media.type === "direct-video" || media.type === "direct-audio"
+      ? "Sync: Connected to room playback."
+      : "Sync: Media selection is shared. This provider does not expose supported synchronized controls.";
+  }
   return true;
 }
 
@@ -644,6 +742,7 @@ createRoomButton.addEventListener("click", async () => {
   const response = await runRoomAction(() => requestRoomEvent("room:create"));
   if (response?.success) {
     showActiveRoom(response.roomId, response.memberCount);
+    roomReconnectManager.remember(response.roomId);
     console.info("Created SyncPlay room:", response.roomId);
   }
 });
@@ -659,6 +758,7 @@ async function joinRoom() {
   if (response?.success) {
     roomIdInput.value = "";
     showActiveRoom(response.roomId, response.memberCount);
+    roomReconnectManager.remember(response.roomId);
     if (response.playbackState?.media) {
       renderSharedMedia(response.playbackState);
       mediaRevision = response.playbackState.revision || 0;
@@ -666,6 +766,72 @@ async function joinRoom() {
     } else if (response.playbackState) receivePlaybackState(response.playbackState);
     else syncStatusLabel.textContent = "Sync: Waiting for a room video.";
     console.info("Joined SyncPlay room:", response.roomId);
+  }
+}
+
+function restoreRoomSnapshot(snapshot) {
+  if (snapshot?.media) {
+    const sameMedia = activeMedia?.type === snapshot.media.type && activeMedia?.url === snapshot.media.url;
+    if (!sameMedia) renderSharedMedia(snapshot);
+    else {
+      selectedVideoTitle.textContent = snapshot.title || snapshot.media.provider || "Shared media";
+      mediaRevision = snapshot.revision || 0;
+    }
+    mediaRevision = snapshot.revision || 0;
+    applyMediaPlayback(snapshot);
+    return;
+  }
+
+  if (snapshot?.videoId) {
+    playbackRevision = snapshot.revision || 0;
+    selectedVideoStatus.textContent = `Selected for your room: ${snapshot.title || "YouTube video"}`;
+    selectedVideoTitle.textContent = snapshot.title || "YouTube video";
+    applyRemotePlayback(snapshot);
+    return;
+  }
+
+  clearUniversalPlayer();
+  document.querySelector(".youtube-player-frame")?.classList.remove("show-universal");
+  selectedVideoId = null;
+  selectedVideoTitle.textContent = "No video selected";
+  mediaSourceLabel.textContent = "";
+  setPlaybackState(null);
+  syncStatusLabel.textContent = "Sync: Waiting for a room video.";
+}
+
+async function restoreRoomAfterReconnect(roomId) {
+  if (!socket.connected) return { success: false, retry: true };
+
+  let response;
+  try {
+    response = await requestRoomEvent("room:join", roomId);
+  } catch (error) {
+    if (!socket.connected) return { success: false, retry: true, error };
+    return { success: false, roomMissing: true, message: error.message };
+  }
+
+  if (!response?.success) {
+    const roomMissing = /room does not exist|no longer available/i.test(response?.message || "");
+    return { success: false, roomMissing, message: response?.message || "The room could not be restored." };
+  }
+  if (response.roomId !== roomId) return { success: false, roomMissing: true, message: "The room could not be restored." };
+
+  showActiveRoom(response.roomId, response.memberCount);
+  restoreRoomSnapshot(response.playbackState);
+  showRoomMessage("Room connection restored.", "success");
+  return { success: true, roomId: response.roomId };
+}
+
+async function restoreRoomOnConnect() {
+  const result = await roomReconnectManager.restore(restoreRoomAfterReconnect);
+  if (!result || result.success || result.retry) return;
+
+  roomReconnectManager.forget();
+  clearActiveRoom();
+  if (result.roomMissing) {
+    showRoomMessage("The room ended while you were disconnected. Create or join another room.", "error");
+  } else {
+    showRoomMessage("Could not restore the room. Please join it again.", "error");
   }
 }
 
@@ -678,6 +844,8 @@ roomIdInput.addEventListener("keydown", (event) => {
 });
 
 leaveRoomButton.addEventListener("click", async () => {
+  manualLeaveInProgress = true;
+  roomReconnectManager.forget();
   const response = await runRoomAction(() => requestRoomEvent("room:leave"));
   if (response?.success) {
     clearActiveRoom();
@@ -687,7 +855,15 @@ leaveRoomButton.addEventListener("click", async () => {
     setPlaybackState(null);
     syncStatusLabel.textContent = "Sync: Waiting for a room video.";
     console.info("Left SyncPlay room:", response.roomId);
+  } else if (socket.connected) {
+    manualLeaveInProgress = false;
+    clearActiveRoom();
+    showRoomMessage("The leave request did not finish. You will not be rejoined automatically.", "error");
+  } else {
+    clearActiveRoom();
+    showRoomMessage("You left the room. The connection is still reconnecting.", "info");
   }
+  manualLeaveInProgress = false;
 });
 
 copyRoomButton.addEventListener("click", async () => {
@@ -708,20 +884,25 @@ socket.on("connect", () => {
   setStatus(socketStatus, "Connected", "healthy");
   updateRoomControls();
   console.info("Connected to SyncPlay live server:", socket.id);
+  restoreRoomOnConnect();
 });
 
 socket.on("disconnect", (reason) => {
-  setStatus(socketStatus, "Disconnected", "error");
-  if (activeRoomId) {
+  const roomToRestore = roomReconnectManager.unexpectedDisconnect();
+  setStatus(socketStatus, "Connection lost — reconnecting...", "error");
+  if (manualLeaveInProgress) {
     clearActiveRoom();
-    showRoomMessage("You were disconnected and have left the room.", "error");
+    showRoomMessage("You left the room. The connection is reconnecting.", "info");
+  } else if (roomToRestore) {
+    showRoomMessage("Connection lost — reconnecting to your room...", "error");
   }
   updateRoomControls();
   console.warn("Disconnected from SyncPlay live server:", reason);
 });
 
 socket.on("connect_error", (error) => {
-  setStatus(socketStatus, "Connection error", "error");
+  setStatus(socketStatus, "Connection error — retrying...", "error");
+  if (roomReconnectManager.getRoomId()) showRoomMessage("Connection lost — reconnecting to your room...", "error");
   updateRoomControls();
   console.error("Could not connect to SyncPlay live server:", error);
 });
