@@ -18,6 +18,12 @@ const selectedVideoTitle = document.getElementById("selected-video-title");
 const playerStatus = document.getElementById("player-status");
 const playbackStateLabel = document.getElementById("playback-state");
 const syncStatusLabel = document.getElementById("sync-status");
+const mediaUrlForm = document.getElementById("media-url-form");
+const mediaUrlInput = document.getElementById("media-url");
+const mediaUrlPlayButton = document.getElementById("media-url-play");
+const mediaUrlStatus = document.getElementById("media-url-status");
+const mediaSourceLabel = document.getElementById("media-source");
+const universalPlayerHost = document.getElementById("universal-player");
 
 let activeRoomId = null;
 let isWorking = false;
@@ -32,6 +38,12 @@ let remoteCommand = null;
 let playbackRevision = 0;
 let lastSample = null;
 let lastHeartbeatAt = 0;
+let activeMedia = null;
+let mediaAdapter = null;
+let mediaRevision = 0;
+let applyingRemoteMedia = false;
+let remoteMediaCommandUntil = 0;
+let lastMediaHeartbeatAt = 0;
 
 function setStatus(statusElement, text, state) {
   statusElement.textContent = text;
@@ -207,6 +219,9 @@ function monitorPlayback() {
 window.setInterval(monitorPlayback, 500);
 
 function cueSelectedVideo(selection, preserveRemotePlayback = false) {
+  clearUniversalPlayer();
+  document.querySelector(".youtube-player-frame")?.classList.remove("show-universal");
+  mediaSourceLabel.textContent = "Source · YouTube";
   selectedVideoId = selection.videoId;
   if (!preserveRemotePlayback) pendingRemotePlayback = null;
   remoteCommand = null;
@@ -344,6 +359,165 @@ function loadYouTubeIframeApi() {
 
 loadYouTubeIframeApi();
 
+function setMediaUrlStatus(message, kind = "info") {
+  mediaUrlStatus.textContent = message;
+  mediaUrlStatus.className = `search-status search-status-${kind}`;
+}
+
+function createNativeAdapter(kind, media) {
+  const element = document.createElement(kind === "direct-video" ? "video" : "audio");
+  element.controls = true;
+  element.preload = "metadata";
+  element.playsInline = true;
+  element.src = media.url;
+  element.setAttribute("aria-label", kind === "direct-video" ? "Shared video" : "Shared audio");
+  element.addEventListener("waiting", () => setPlayerStatus("Media is buffering…", "loading"));
+  element.addEventListener("canplay", () => setPlayerStatus("Media ready. Use the player controls to play.", "success"));
+  element.addEventListener("error", () => setPlayerStatus("The media could not be loaded. Check the URL, access, and browser format support.", "error"));
+  const remoteEvent = () => applyingRemoteMedia || Date.now() < remoteMediaCommandUntil;
+  element.addEventListener("play", () => { setPlaybackState("playing"); if (!remoteEvent()) sendMediaPlayback("playing"); });
+  element.addEventListener("pause", () => { if (!element.ended) { setPlaybackState("paused"); if (!remoteEvent()) sendMediaPlayback("paused"); } });
+  element.addEventListener("ended", () => { setPlaybackState("ended"); if (!remoteEvent()) sendMediaPlayback("ended"); });
+  element.addEventListener("seeked", () => { if (!remoteEvent() && !element.paused) sendMediaPlayback("playing"); });
+  element.addEventListener("loadedmetadata", () => {
+    const duration = Number.isFinite(element.duration) ? element.duration : 0;
+    playbackStateLabel.textContent = `Playback: ${element.paused ? "Paused" : "Playing"} · ${formatMediaTime(element.currentTime)} / ${formatMediaTime(duration)}`;
+  });
+  element.addEventListener("timeupdate", () => {
+    const duration = Number.isFinite(element.duration) ? element.duration : 0;
+    playbackStateLabel.textContent = `Playback: ${element.paused ? "Paused" : "Playing"} · ${formatMediaTime(element.currentTime)} / ${formatMediaTime(duration)}`;
+  });
+  universalPlayerHost.replaceChildren(element);
+  return {
+    element,
+    loadMedia() { element.load(); },
+    play() { return element.play(); },
+    pause() { element.pause(); },
+    seek(seconds) { if (Number.isFinite(seconds)) element.currentTime = Math.max(0, seconds); },
+    getCurrentTime() { return Number.isFinite(element.currentTime) ? element.currentTime : 0; },
+    getDuration() { return Number.isFinite(element.duration) ? element.duration : 0; },
+    getPlaybackState() { return element.ended ? "ended" : element.paused ? "paused" : "playing"; },
+    destroy() { element.pause(); element.removeAttribute("src"); element.load(); element.remove(); }
+  };
+}
+
+function formatMediaTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "--:--";
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+function clearUniversalPlayer() {
+  if (mediaAdapter) mediaAdapter.destroy();
+  mediaAdapter = null;
+  activeMedia = null;
+  universalPlayerHost.replaceChildren();
+  universalPlayerHost.classList.remove("universal-player-audio", "universal-player-embed");
+}
+
+function renderSharedMedia(selection) {
+  const media = selection?.media;
+  if (!media || typeof media.type !== "string") return false;
+  if (mediaAdapter) mediaAdapter.destroy();
+  if (youtubePlayerReady && youtubePlayer) {
+    try { youtubePlayer.pauseVideo(); } catch { /* Player may be changing sources. */ }
+  }
+  selectedVideoId = null;
+  pendingRemotePlayback = null;
+  activeMedia = media;
+  document.querySelector(".youtube-player-frame")?.classList.add("show-universal");
+  mediaRevision = selection.playbackState?.revision || 0;
+  selectedVideoTitle.textContent = selection.title || media.provider || "Shared media";
+  mediaSourceLabel.textContent = `Source · ${media.provider || media.type}`;
+  universalPlayerHost.replaceChildren();
+  universalPlayerHost.classList.remove("universal-player-audio", "universal-player-embed");
+  if (media.type === "direct-video" || media.type === "direct-audio") {
+    if (media.type === "direct-audio") universalPlayerHost.classList.add("universal-player-audio");
+    mediaAdapter = createNativeAdapter(media.type, media);
+    setPlayerStatus("Loading media…", "loading");
+  } else if (media.type === "vimeo" || media.type === "dailymotion") {
+    universalPlayerHost.classList.add("universal-player-embed");
+    const frame = document.createElement("iframe");
+    frame.src = media.url;
+    frame.title = `${media.provider} embedded player`;
+    frame.allow = "autoplay; fullscreen; picture-in-picture";
+    frame.allowFullscreen = true;
+    frame.referrerPolicy = "strict-origin-when-cross-origin";
+    frame.sandbox = "allow-scripts allow-same-origin allow-presentation allow-forms";
+    universalPlayerHost.append(frame);
+    setPlayerStatus(`${media.provider} embed loaded. Playback controls cannot be synchronized by SyncPlay.`, "info");
+  } else {
+    setPlayerStatus("Unsupported media source.", "error");
+    return false;
+  }
+  setPlaybackState(selection.playbackState?.status || "paused");
+  syncStatusLabel.textContent = media.type === "direct-video" || media.type === "direct-audio"
+    ? "Sync: Connected to room playback."
+    : "Sync: Media selection is shared. This provider does not expose supported synchronized controls.";
+  return true;
+}
+
+function sendMediaPlayback(status, position = mediaAdapter?.getCurrentTime() || 0) {
+  if (!activeRoomId || !activeMedia || !["direct-video", "direct-audio"].includes(activeMedia.type) || !socket.connected) return;
+  socket.timeout(4000).emit("room:media-playback-update", { type: activeMedia.type, status, position }, (error, response) => {
+    if (!error && response?.success) {
+      mediaRevision = Math.max(mediaRevision, response.playbackState?.revision || 0);
+      syncStatusLabel.textContent = "Sync: Connected to room playback.";
+    }
+  });
+}
+
+function applyMediaPlayback(state) {
+  if (!state || !activeMedia || !mediaAdapter || !["direct-video", "direct-audio"].includes(activeMedia.type)) return;
+  const elapsed = state.status === "playing" ? Math.max(0, (Date.now() - state.updatedAt) / 1000) : 0;
+  const target = state.position + elapsed;
+  const element = mediaAdapter.element;
+  applyingRemoteMedia = true;
+  remoteMediaCommandUntil = Date.now() + 1500;
+  if (Math.abs(mediaAdapter.getCurrentTime() - target) > 1.25) mediaAdapter.seek(target);
+  if (state.status === "playing" && element.paused) mediaAdapter.play().catch(() => setPlayerStatus("Playback was blocked by browser autoplay policy. Press Play to continue.", "info"));
+  else if (state.status !== "playing" && !element.paused) mediaAdapter.pause();
+  setPlaybackState(state.status);
+  syncStatusLabel.textContent = "Sync: Applying room playback.";
+  window.setTimeout(() => { applyingRemoteMedia = false; }, 1500);
+}
+
+function receiveMediaPlayback(state) {
+  if (!activeRoomId || state?.roomId !== activeRoomId || !Number.isInteger(state.revision) || state.revision <= mediaRevision || !state.media) return;
+  if (!activeMedia || activeMedia.url !== state.media.url || activeMedia.type !== state.media.type) renderSharedMedia(state);
+  mediaRevision = state.revision;
+  applyMediaPlayback(state);
+}
+
+mediaUrlForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const result = window.SyncPlayMediaDetection.detectMedia(mediaUrlInput.value);
+  if (!result.success) { setMediaUrlStatus(result.message || "Unsupported media URL.", "error"); return; }
+  if (!activeRoomId) { setMediaUrlStatus("Join a room before sharing media.", "error"); return; }
+  if (!socket.connected) { setMediaUrlStatus("Reconnect to SyncPlay before sharing media.", "error"); return; }
+  const media = result.media;
+  if (media.type === "youtube") {
+    setMediaUrlStatus("Loading this YouTube video for your room…", "loading");
+    requestRoomVideoSelection({ videoId: media.videoId, title: "YouTube video" });
+    return;
+  }
+  mediaUrlPlayButton.disabled = true;
+  setMediaUrlStatus("Sharing media with your room…", "loading");
+  socket.timeout(5000).emit("room:select-media", { url: media.url }, (error, response) => {
+    mediaUrlPlayButton.disabled = false;
+    if (error || !response?.success) { setMediaUrlStatus(response?.message || "The room did not confirm the media selection.", "error"); return; }
+    renderSharedMedia(response);
+    mediaRevision = response.playbackState?.revision || mediaRevision;
+    setMediaUrlStatus("Media selected for everyone in the room.", "success");
+  });
+});
+
+socket.on("room:media-selected", (selection) => {
+  if (!activeRoomId || selection?.roomId !== activeRoomId) return;
+  if (renderSharedMedia(selection)) setMediaUrlStatus("A room member selected shared media.", "success");
+});
+socket.on("room:media-playback-sync", receiveMediaPlayback);
+
 function requestRoomVideoSelection(selection) {
   if (!activeRoomId) {
     setPlayerStatus("Join a room before selecting a video for the room.", "error");
@@ -365,10 +539,12 @@ function requestRoomVideoSelection(selection) {
   }, (error, response) => {
     if (error) {
       setPlayerStatus("The room did not confirm the video selection. Please try again.", "error");
+      setMediaUrlStatus("The room did not confirm the YouTube selection.", "error");
       return;
     }
     if (!response?.success) {
       setPlayerStatus(response?.message || "This video could not be selected for the room.", "error");
+      setMediaUrlStatus(response?.message || "This YouTube video could not be selected.", "error");
       return;
     }
 
@@ -377,6 +553,7 @@ function requestRoomVideoSelection(selection) {
     setPlaybackState("paused");
     syncStatusLabel.textContent = "Sync: Connected to room playback.";
     selectedVideoStatus.textContent = `Selected for your room: ${response.title}`;
+    setMediaUrlStatus("YouTube video selected for everyone in the room.", "success");
     console.info("Selected YouTube video for room:", { roomId: response.roomId, videoId: response.videoId });
   });
 }
@@ -407,6 +584,9 @@ function clearActiveRoom() {
     try { youtubePlayer.pauseVideo(); } catch { /* The player may be unloading. */ }
   }
   activeRoomId = null;
+  clearUniversalPlayer();
+  document.querySelector(".youtube-player-frame")?.classList.remove("show-universal");
+  mediaSourceLabel.textContent = "";
   currentRoom.textContent = "Not in a room";
   memberCount.textContent = "—";
   selectedVideoId = null;
@@ -479,7 +659,11 @@ async function joinRoom() {
   if (response?.success) {
     roomIdInput.value = "";
     showActiveRoom(response.roomId, response.memberCount);
-    if (response.playbackState) receivePlaybackState(response.playbackState);
+    if (response.playbackState?.media) {
+      renderSharedMedia(response.playbackState);
+      mediaRevision = response.playbackState.revision || 0;
+      applyMediaPlayback(response.playbackState);
+    } else if (response.playbackState) receivePlaybackState(response.playbackState);
     else syncStatusLabel.textContent = "Sync: Waiting for a room video.";
     console.info("Joined SyncPlay room:", response.roomId);
   }

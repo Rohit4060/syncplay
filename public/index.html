@@ -7,6 +7,7 @@
     <title>SyncPlay - Listen Together</title>
     <link rel="stylesheet" href="/css/style.css">
     <script src="/socket.io/socket.io.js"></script>
+    <script src="/js/mediaDetectionService.js" defer></script>
     <script src="/js/app.js" defer></script>
   </head>
   <body>
@@ -33,8 +34,16 @@
         <section class="player-panel" aria-labelledby="player-heading">
           <h2 id="player-heading">Room player</h2>
           <p id="selected-video-title" class="selected-video-title">No video selected</p>
+          <form id="media-url-form" class="media-url-form">
+            <label class="sr-only" for="media-url">Paste a video or audio URL...</label>
+            <input id="media-url" type="url" placeholder="Paste a video or audio URL..." autocomplete="url">
+            <button class="button button-primary" id="media-url-play" type="submit">Play</button>
+          </form>
+          <p id="media-url-status" class="search-status" role="status" aria-live="polite"></p>
+          <p id="media-source" class="media-source" aria-live="polite"></p>
           <div class="youtube-player-frame">
             <div id="youtube-player" aria-label="YouTube video player"></div>
+            <div id="universal-player" class="universal-player" aria-label="Universal media player"></div>
           </div>
           <p id="player-status" class="player-status" role="status" aria-live="polite">Join a room and select a video to begin.</p>
           <p id="playback-state" class="playback-state" role="status" aria-live="polite">Playback: No video selected</p>

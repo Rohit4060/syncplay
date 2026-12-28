@@ -1,4 +1,5 @@
 const { randomBytes } = require("node:crypto");
+const { detectMedia } = require("../services/mediaDetectionService");
 
 // Each room ID maps to the socket IDs of its connected members.
 const rooms = new Map();
@@ -226,6 +227,56 @@ function initializeSocket(io) {
         message: "Video selected for this room.",
         ...update
       });
+    });
+
+    socket.on("room:select-media", (selection, acknowledge) => {
+      const roomId = socket.data.roomId;
+      const members = roomId ? rooms.get(roomId) : null;
+      if (!roomId || !members?.has(socket.id) || !socket.rooms.has(roomId)) {
+        sendResponse(acknowledge, { success: false, message: "Join a room before selecting media." });
+        return;
+      }
+      const result = detectMedia(selection?.url);
+      if (!result.success) {
+        sendResponse(acknowledge, result);
+        return;
+      }
+      const media = result.media;
+      const title = typeof selection.title === "string" ? selection.title.trim().slice(0, 200) : "";
+      const previous = roomPlayback.get(roomId);
+      const playbackState = {
+        roomId, media, title: title || media.provider, status: "paused", position: 0,
+        updatedAt: Date.now(), revision: (previous?.revision || 0) + 1
+      };
+      roomPlayback.set(roomId, playbackState);
+      const update = { roomId, media, title: playbackState.title, playbackState };
+      socket.to(roomId).emit("room:media-selected", update);
+      sendResponse(acknowledge, { success: true, message: "Media selected for this room.", ...update });
+    });
+
+    socket.on("room:media-playback-update", (payload, acknowledge) => {
+      const roomId = socket.data.roomId;
+      const members = roomId ? rooms.get(roomId) : null;
+      if (!roomId || !members?.has(socket.id) || !socket.rooms.has(roomId)) {
+        sendResponse(acknowledge, { success: false, message: "Join a room before syncing playback." });
+        return;
+      }
+      if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+          !["direct-video", "direct-audio"].includes(payload.type) ||
+          !["playing", "paused", "buffering", "ended"].includes(payload.status) ||
+          typeof payload.position !== "number" || !Number.isFinite(payload.position) || payload.position < 0 || payload.position > 86400) {
+        sendResponse(acknowledge, { success: false, message: "That playback update is not valid." });
+        return;
+      }
+      const current = roomPlayback.get(roomId);
+      if (!current || current.media?.type !== payload.type) {
+        sendResponse(acknowledge, { success: false, message: "Select this media in the room before syncing playback." });
+        return;
+      }
+      const playbackState = { ...current, status: payload.status, position: Math.round(payload.position * 100) / 100, updatedAt: Date.now(), revision: current.revision + 1 };
+      roomPlayback.set(roomId, playbackState);
+      socket.to(roomId).emit("room:media-playback-sync", playbackState);
+      sendResponse(acknowledge, { success: true, playbackState });
     });
 
     socket.on("room:playback-update", (payload, acknowledge) => {

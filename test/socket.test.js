@@ -195,3 +195,45 @@ test("a room without a selected video has no playback snapshot", async () => {
   assert.equal(response.success, true);
   assert.equal(response.playbackState, null);
 });
+
+test("generic media selection and playback snapshots stay room scoped", async () => {
+  const { connect } = createSocketHarness();
+  const owner = connect("media-owner");
+  const peer = connect("media-peer");
+  const other = connect("media-other");
+  const roomId = await createRoom(owner);
+  await peer.request("room:join", roomId);
+  const otherRoom = await createRoom(other);
+  let peerSelection;
+  peer.listen("room:media-selected", (update) => { peerSelection = update; });
+  const selected = await owner.request("room:select-media", { url: "https://cdn.example/test.mp4" });
+  assert.equal(selected.success, true);
+  assert.equal(selected.media.type, "direct-video");
+  assert.equal(peerSelection.media.url, "https://cdn.example/test.mp4");
+  assert.equal((await owner.request("room:media-playback-update", { type: "direct-video", status: "playing", position: 12 })).success, true);
+  const joined = await peer.request("room:join", otherRoom);
+  assert.equal(joined.success, false, "room member cannot join another room without leaving");
+  const late = connect("media-late");
+  const snapshot = await late.request("room:join", roomId);
+  assert.equal(snapshot.playbackState.media.type, "direct-video");
+  assert.equal(snapshot.playbackState.position, 12);
+  assert.equal(snapshot.playbackState.status, "playing");
+  assert.equal((await other.request("room:media-playback-update", { type: "direct-video", status: "paused", position: 12 })).success, false);
+  assert.equal((await owner.request("room:select-media", { url: "javascript:alert(1)" })).success, false);
+});
+
+test("generic media state is restored to a reconnected room member", async () => {
+  const { connect } = createSocketHarness();
+  const owner = connect("generic-owner");
+  const roomId = await createRoom(owner);
+  assert.equal((await owner.request("room:select-media", { url: "https://cdn.example/song.mp3" })).success, true);
+  assert.equal((await owner.request("room:media-playback-update", { type: "direct-audio", status: "playing", position: 31.5 })).success, true);
+  const original = connect("generic-original");
+  await original.request("room:join", roomId);
+  await original.disconnect();
+  const reconnected = connect("generic-reconnected");
+  const response = await reconnected.request("room:join", roomId);
+  assert.equal(response.playbackState.media.type, "direct-audio");
+  assert.equal(response.playbackState.status, "playing");
+  assert.equal(response.playbackState.position, 31.5);
+});
