@@ -32,7 +32,6 @@ let searchInProgress = false;
 let selectedVideoId = null;
 let youtubePlayer = null;
 let youtubePlayerReady = false;
-let youtubeApiReady = false;
 let pendingVideoSelection = null;
 let pendingRemotePlayback = null;
 let remoteCommand = null;
@@ -241,6 +240,7 @@ function cueSelectedVideo(selection, preserveRemotePlayback = false) {
 
   try {
     // Cueing loads the video without starting playback. The viewer uses YouTube's controls to play.
+    console.info("[SyncPlay] Calling YouTube cueVideoById.");
     youtubePlayer.cueVideoById(selection.videoId);
     pendingVideoSelection = null;
   } catch (error) {
@@ -268,11 +268,8 @@ function initializeYouTubePlayer() {
     return;
   }
 
-  youtubeApiReady = true;
   try {
     youtubePlayer = new window.YT.Player("youtube-player", {
-      width: "100%",
-      height: "100%",
       playerVars: {
         autoplay: 0,
         controls: 1,
@@ -282,6 +279,7 @@ function initializeYouTubePlayer() {
       events: {
         onReady() {
           youtubePlayerReady = true;
+          console.info("[SyncPlay] YouTube player onReady fired.");
           if (pendingVideoSelection) {
             const preserveSnapshot = pendingRemotePlayback?.videoId === pendingVideoSelection.videoId;
             cueSelectedVideo(pendingVideoSelection, preserveSnapshot);
@@ -292,6 +290,7 @@ function initializeYouTubePlayer() {
         },
         onStateChange(event) {
           const status = playerStatusName(event.data);
+          console.info("[SyncPlay] YouTube player onStateChange.", { code: event.data, status });
           let appliedQueuedPlayback = false;
           if (event.data === window.YT.PlayerState.CUED) {
             setPlayerStatus("Video ready. Use the YouTube player controls to start playback.", "success");
@@ -326,6 +325,7 @@ function initializeYouTubePlayer() {
           }
         },
         onError(event) {
+          console.error("[SyncPlay] YouTube player onError.", { code: event.data });
           handleYouTubePlayerError(event.data);
         },
         onAutoplayBlocked() {
@@ -333,6 +333,7 @@ function initializeYouTubePlayer() {
         }
       }
     });
+    console.info("[SyncPlay] YouTube player constructed.");
   } catch (error) {
     setPlayerStatus("The YouTube player could not be initialized. Refresh and try again.", "error");
     console.error("Could not initialize the YouTube player:", error);
@@ -341,22 +342,28 @@ function initializeYouTubePlayer() {
 
 function loadYouTubeIframeApi() {
   if (window.YT?.Player) {
+    console.info("[SyncPlay] YouTube IFrame Player API loaded.");
     initializeYouTubePlayer();
     return;
   }
 
-  window.onYouTubeIframeAPIReady = initializeYouTubePlayer;
+  window.onYouTubeIframeAPIReady = () => {
+    console.info("[SyncPlay] YouTube IFrame Player API loaded.");
+    initializeYouTubePlayer();
+  };
   const script = document.createElement("script");
   script.src = "https://www.youtube.com/iframe_api";
   script.async = true;
   script.onerror = () => {
+    console.error("[SyncPlay] YouTube IFrame Player API failed to load.");
     setPlayerStatus("The YouTube player API could not be loaded. Check your connection and refresh.", "error");
   };
   document.head.append(script);
 
   window.setTimeout(() => {
-    if (!youtubeApiReady) {
-      setPlayerStatus("The YouTube player is taking too long to load. Check your connection.", "error");
+    if (!youtubePlayerReady) {
+      console.error("[SyncPlay] YouTube player did not fire onReady within 15 seconds.");
+      setPlayerStatus("The YouTube player did not become ready in time. Check your connection and try again.", "error");
     }
   }, 15000);
 }

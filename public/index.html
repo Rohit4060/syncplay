@@ -3,9 +3,12 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#FFFAFC">
+    <meta name="theme-color" content="#FFFCFD">
     <title>SyncPlay — Watch Together</title>
-    <link rel="stylesheet" href="/css/style.css?v=5">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="/css/style.css?v=6">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
     <script src="/socket.io/socket.io.js"></script>
     <script src="/js/mediaDetectionService.js" defer></script>
@@ -17,80 +20,119 @@
     <main class="page-shell">
       <header class="site-header">
         <div class="brand-lockup">
-          <div class="brand-mark" aria-hidden="true">S</div>
-          <div>
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M8.2 5.9C7.4 5.4 6.4 6 6.4 6.9V17.1C6.4 18 7.4 18.6 8.2 18.1L16.7 13C17.5 12.5 17.5 11.5 16.7 11L8.2 5.9Z" fill="currentColor"/>
+              <path d="M18.6 8.2C19.8 9.3 20.4 10.6 20.4 12C20.4 13.4 19.8 14.7 18.6 15.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="brand-text">
             <h1 id="page-title">SyncPlay</h1>
-            <p class="description">Together, in sync.</p>
+            <p class="description">Watch together, in sync.</p>
           </div>
         </div>
 
         <section class="status-panel" aria-label="Connection status">
           <h2 class="sr-only">Connection status</h2>
-          <p class="status-row"><span class="status-dot" aria-hidden="true"></span><strong>Backend</strong><span id="health-status" role="status">Checking…</span></p>
-          <p class="status-row"><span class="status-dot status-dot-muted" aria-hidden="true"></span><strong>Live connection</strong><span id="socket-status" role="status">Connecting…</span></p>
+          <p class="status-row status-row-backend">
+            <span class="status-dot" aria-hidden="true"></span>
+            <strong>Backend</strong>
+            <span id="health-status" role="status">Checking…</span>
+          </p>
+          <p class="status-row status-row-socket">
+            <span class="status-dot status-dot-muted" aria-hidden="true"></span>
+            <strong>Live</strong>
+            <span id="socket-status" role="status">Connecting…</span>
+          </p>
         </section>
       </header>
 
       <section class="room-card" aria-labelledby="room-heading">
-        <div class="room-card-heading">
-          <h2 id="room-heading">Room</h2>
-          <div class="room-summary" aria-label="Current room details">
-            <span><strong>Room ID</strong><span id="current-room">Not in a room</span></span>
-            <span><strong>Members</strong><span id="member-count">—</span></span>
+        <div class="room-bar">
+          <div class="room-meta">
+            <h2 id="room-heading" class="sr-only">Room</h2>
+            <div class="room-summary" aria-label="Current room details">
+              <span class="room-stat">
+                <strong>Room ID</strong>
+                <span id="current-room" class="room-id-value">Not in a room</span>
+              </span>
+              <span class="room-stat room-stat-members">
+                <strong>Members</strong>
+                <span class="member-value">
+                  <i class="fa-solid fa-user-group room-stat-icon" aria-hidden="true"></i>
+                  <span id="member-count">—</span>
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div class="room-actions" aria-label="Room controls">
+            <button class="button button-primary room-action-button" id="create-room" type="button" disabled>
+              <i class="button-icon fa-solid fa-plus" aria-hidden="true"></i>
+              <span>Create Room</span>
+            </button>
+
+            <div class="join-controls">
+              <label class="sr-only" for="room-id">Room ID</label>
+              <input id="room-id" type="text" placeholder="Enter Room ID" autocomplete="off" maxlength="8" spellcheck="false">
+              <button class="button button-secondary room-action-button" id="join-room" type="button" disabled>
+                <i class="button-icon fa-solid fa-arrow-right-to-bracket" aria-hidden="true"></i>
+                <span>Join Room</span>
+              </button>
+            </div>
+
+            <div class="room-toolbar">
+              <button class="button button-secondary icon-action" id="copy-room" type="button" disabled>
+                <i class="button-icon fa-regular fa-copy" aria-hidden="true"></i>
+                <span>Copy ID</span>
+              </button>
+              <button class="button button-quiet icon-action" id="leave-room" type="button" disabled>
+                <i class="button-icon fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+                <span>Leave</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <div class="room-actions" aria-label="Room controls">
-          <button class="button button-primary room-action-button" id="create-room" type="button" disabled>
-            <i class="button-icon button-icon-large fa-solid fa-circle-plus" aria-hidden="true"></i>
-            <span>Create Room</span>
-          </button>
-          <div class="join-controls">
-            <label class="sr-only" for="room-id">Room ID</label>
-            <input id="room-id" type="text" placeholder="Room ID" autocomplete="off" maxlength="8" spellcheck="false">
-            <button class="button button-secondary room-action-button" id="join-room" type="button" disabled>
-              <i class="button-icon button-icon-large fa-solid fa-right-to-bracket" aria-hidden="true"></i>
-              <span>Join Room</span>
-            </button>
-          </div>
-          <div class="room-toolbar">
-            <button class="button button-secondary icon-action" id="copy-room" type="button" disabled>
-              <i class="button-icon fa-regular fa-copy" aria-hidden="true"></i>
-              <span>Copy ID</span>
-            </button>
-            <button class="button button-quiet icon-action" id="leave-room" type="button" disabled>
-              <i class="button-icon fa-solid fa-right-from-bracket" aria-hidden="true"></i>
-              <span>Leave</span>
-            </button>
-          </div>
-        </div>
         <p id="room-message" class="room-message" role="status" aria-live="polite"></p>
       </section>
 
       <div class="workspace-grid">
         <section class="player-panel workspace-panel" aria-labelledby="player-heading">
-          <div class="panel-heading">
-            <h2 id="player-heading">Now playing</h2>
-            <p id="media-source" class="media-source" aria-live="polite"></p>
+          <div class="player-header">
+            <div class="panel-heading">
+              <h2 id="player-heading">Now playing</h2>
+              <p id="media-source" class="media-source" aria-live="polite"></p>
+            </div>
+            <p id="selected-video-title" class="selected-video-title">No media selected</p>
           </div>
-          <p id="selected-video-title" class="selected-video-title">No media selected</p>
+
           <div class="youtube-player-frame">
             <div id="youtube-player" aria-label="YouTube video player"></div>
             <div id="universal-player" class="universal-player" aria-label="Universal media player"></div>
           </div>
-          <p id="player-status" class="player-status" role="status" aria-live="polite">Join a room to play.</p>
-          <div class="playback-info">
-            <p id="playback-state" class="playback-state" role="status" aria-live="polite">Playback: No video selected</p>
-            <p id="sync-status" class="sync-status" role="status" aria-live="polite">Sync: Waiting for a room video.</p>
+
+          <div class="player-footer">
+            <p id="player-status" class="player-status" role="status" aria-live="polite">Join a room to play.</p>
+            <div class="playback-info">
+              <p id="playback-state" class="playback-state" role="status" aria-live="polite">Playback: No video selected</p>
+              <p id="sync-status" class="sync-status" role="status" aria-live="polite">Sync: Waiting for a room video.</p>
+            </div>
           </div>
         </section>
 
         <aside class="media-tools" aria-label="Choose media">
           <section class="media-choice workspace-panel" aria-labelledby="url-heading">
-            <h2 id="url-heading">Paste URL</h2>
+            <div class="section-heading">
+              <h2 id="url-heading">
+                <i class="section-icon fa-solid fa-link" aria-hidden="true"></i>
+                <span>Paste URL</span>
+              </h2>
+              <p class="section-hint">YouTube, Reels, MP4, MP3, Vimeo, Dailymotion</p>
+            </div>
             <form id="media-url-form" class="media-url-form">
               <label class="sr-only" for="media-url">Paste a video or audio URL</label>
-              <input id="media-url" type="url" placeholder="Paste URL" autocomplete="url">
+              <input id="media-url" type="url" placeholder="https://…" autocomplete="url">
               <button class="button button-primary icon-action" id="media-url-play" type="submit">
                 <i class="button-icon fa-solid fa-play" aria-hidden="true"></i>
                 <span>Play</span>
@@ -100,10 +142,15 @@
           </section>
 
           <section class="search-panel workspace-panel" aria-labelledby="search-heading">
-            <h2 id="search-heading">Search YouTube</h2>
+            <div class="section-heading">
+              <h2 id="search-heading">
+                <i class="section-icon fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <span>Search YouTube</span>
+              </h2>
+            </div>
             <form id="youtube-search-form" class="search-form">
               <label class="sr-only" for="youtube-query">Search YouTube videos</label>
-              <input id="youtube-query" type="search" maxlength="100" placeholder="Search videos" autocomplete="off">
+              <input id="youtube-query" type="search" maxlength="100" placeholder="Search videos or songs" autocomplete="off">
               <button class="button button-primary icon-action" id="youtube-search-button" type="submit">
                 <i class="button-icon fa-solid fa-magnifying-glass" aria-hidden="true"></i>
                 <span>Search</span>
@@ -116,7 +163,11 @@
         </aside>
       </div>
 
-      <footer>Good music is better together.</footer>
+      <footer class="site-footer">
+        <span>SyncPlay</span>
+        <span aria-hidden="true">·</span>
+        <span>Good music is better together.</span>
+      </footer>
     </main>
   </body>
 </html>
